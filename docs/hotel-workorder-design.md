@@ -1,9 +1,29 @@
 # 酒店行业工单系统详细设计
 
-- 版本：v1.0（Phase 1 已实施并验收）
-- 日期：2026-12-31（v0.1 设计稿；同日更新为实施版）
-- 适用项目：`/home/rabbit/xusu-cmms/workorder`
+- 版本：v1.1（Phase 1 实施验收 + 品牌定制 + 上线加固）
+- 日期：2026-12-31
+- 项目：`workorder`（FastAPI + PostgreSQL + 原生 HTML/JavaScript + Nginx + Docker Compose）
+- 文档状态：与当前代码、迁移脚本和部署配置保持一致
 - 说明：第 1–12 节为酒店行业化设计方案，第 15 节记录 Phase 1 的实际落地内容、与设计稿的差异及验收结果。
+- 相关文档：[README](../README.md)、[.env.example](../.env.example)
+
+## 目录
+
+- [1. 目标与范围](#1-目标与范围)
+- [2. 业务角色与权限模型](#2-业务角色与权限模型)
+- [3. 核心业务流程](#3-核心业务流程)
+- [4. 数据模型设计](#4-数据模型设计)
+- [5. 状态机与事件设计](#5-状态机与事件设计)
+- [6. SLA 与超时设计](#6-sla-与超时设计)
+- [7. 接口设计（Phase 1）](#7-接口设计phase-1)
+- [8. 前端与交互设计](#8-前端与交互设计)
+- [9. 安全、隐私与运维设计](#9-安全隐私与运维设计)
+- [10. 通知与外部集成](#10-通知与外部集成)
+- [11. 报表与指标定义](#11-报表与指标定义)
+- [12. 分阶段实施路线](#12-分阶段实施路线)
+- [13. 风险与待确认问题](#13-风险与待确认问题)
+- [14. 附：现有接口/模型与改造映射](#14-附现有接口模型与改造映射)
+- [15. Phase 1 实施与验收记录](#15-phase-1-实施与验收记录2026-12-31)
 
 ## 1. 目标与范围
 
@@ -35,7 +55,7 @@
 
 不在首期：完整资产台账、备件库存、PMS 实时对接、多门店隔离、复杂巡检排程。但数据模型为其预留。
 
-> **实施状态（2026-12-31）**：以上 9 项 Phase 1 能力已全部实现并通过验收，实际实现细节、接口路径和与设计稿的差异见第 15 节。核心代码位于 `app/`、`frontend/`，迁移脚本为 `alembic/versions/0002_hotel_mvp.py`。
+> **实施状态（2026-12-31）**：以上 9 项 Phase 1 能力已全部实现并通过验收（部分能力以简化方式落地，差异见 15.2）。核心代码位于 `app/`、`frontend/`，数据库迁移链为 `0001_initial → 0002_hotel_mvp → 0003_branding → 0004_password_security`。
 
 ### 1.3 设计原则
 
@@ -178,6 +198,8 @@ flowchart LR
 | job_title | String(100) | 是 | 岗位，如“空调工” |
 | is_on_duty | Boolean 默认 false | 否 | 是否当前值班（简单版，后续可换排班表） |
 | language | String(8) 默认 zh-CN | 否 | 界面语言，后续多语言使用 |
+| must_change_password | Boolean 默认 false | 否 | 首次登录/管理员重置后必须改密 |
+| token_version | Integer 默认 0 | 否 | 改密或重置密码后递增，使旧 JWT 立即失效 |
 
 角色枚举扩展：`admin`, `engineering_manager`, `technician`, `requester`, `department_manager`。检查约束同步更新。
 
@@ -234,6 +256,9 @@ flowchart LR
 | code | 门店编码，唯一 |
 | timezone | 时区，默认 `Asia/Shanghai` |
 | business_day_start_hour | 营业日切换小时，默认 0 或 6（可配置） |
+| app_title / login_subtitle | 系统标题与登录页副标题（品牌配置） |
+| primary_color | 主题色 HEX，前端据此派生 hover/soft 色 |
+| logo_storage_key / favicon_storage_key | 自定义徽标 / 浏览器图标存储键，可空 |
 | created_at / updated_at | 时间戳 |
 
 #### departments（部门）
@@ -281,7 +306,7 @@ flowchart LR
 
 唯一约束：`(property_id, building, room_no)`；`qr_token` 唯一。首期可不做完整房态系统，只维护需要用二维码报修的房号；也可以提供批量导入 CSV。
 
-> **实际实现**：初始化自动创建“示例酒店”与 10 间示例房（主楼 101–105、201–205），每间生成唯一二维码 token；管理员可在基础配置中新增/停用房间并复制报修链接。未实现房号批量 CSV 导入。
+> **实际实现**：初始化默认只创建物业（名称/编码由 `BOOTSTRAP_PROPERTY_NAME` / `BOOTSTRAP_PROPERTY_CODE` 指定），不再生成示例房；仅当 `BOOTSTRAP_SEED_SAMPLE_ROOMS=true` 时才创建 10 间示例房（主楼 101–105、201–205）。每间房生成唯一二维码 token，管理员可在基础配置中新增/停用房间并复制报修链接；未实现房号批量 CSV 导入。
 
 #### sla_policies（SLA 策略）
 
@@ -317,7 +342,7 @@ flowchart LR
 
 约束：仅允许图片（jpg/png/webp）与 PDF；单文件默认 ≤ 10MB，每工单 ≤ 20 个；上传时校验 MIME 与扩展名，服务端重命名存储，不暴露原始路径。存储目录挂载为 Docker 卷（如 `uploads_data:/data/uploads`）。
 
-> **实际实现**：`kind` 枚举为 `onsite`（现场照片）、`completion`（完工照片）、`invoice`（票据）、`other`（其他）；允许类型扩展为 JPG/JPEG/PNG/WebP/HEIC/HEIF、PDF、TXT，默认单文件上限 10MB（`MAX_UPLOAD_BYTES`），未限制单工单附件总数。文件以随机 UUID 重命名保存到 `UPLOAD_DIR`（容器内 `/data/uploads`，Docker 卷 `uploads_data`）；下载校验工单可见性并使用 basename 防路径穿越。本期未做图片转码、EXIF 清除和对象存储。
+> **实际实现**：`kind` 枚举为 `onsite`（现场照片）、`completion`（完工照片）、`invoice`（票据）、`other`（其他）；允许类型为 JPG/JPEG/PNG/WebP/HEIC/HEIF、PDF、TXT，默认单文件上限 10MB（`MAX_UPLOAD_BYTES`），未限制单工单附件总数。上传时按文件头魔数识别真实类型，并与扩展名、`Content-Type` 交叉核对，不匹配返回 422；识别出的真实类型写回附件记录。文件以随机 UUID 重命名保存到 `UPLOAD_DIR`（容器内 `/data/uploads`，Docker 卷 `uploads_data`）；下载校验工单可见性并使用 basename 防路径穿越。本期未做图片转码、EXIF 清除和对象存储。
 
 #### work_order_comments（评论/沟通记录）
 
@@ -414,7 +439,7 @@ erDiagram
 - 删除改为软删除：`work_orders.deleted_at`（可空）、`deleted_by_id`（可空），列表默认过滤；仅管理员可删除/恢复。现有物理删除 API 保留仅管理员，或改为软删除以向后兼容响应码 204。
 - 每个迁移提供 `downgrade`，迁移脚本在测试中验证升降级。
 
-> **实际实现**：增量迁移 `alembic/versions/0002_hotel_mvp.py` 已在 PostgreSQL 容器执行成功（`0001_initial -> 0002_hotel_mvp`），创建物业/部门/类别/SLA/房间/评论/附件/事件/通知表并扩展用户与工单字段；`property_id` 保持可空并由创建接口补齐默认门店。删除改为软删除（`deleted_at` + `deleted_by_id`），`DELETE /api/work-orders/{id}` 返回 204，仅 `admin` / `engineering_manager` 可删除与恢复。测试使用内存 SQLite + `Base.metadata.create_all`，未在自动化测试中执行 Alembic 升降级。
+> **实际实现**：增量迁移链 `0001_initial → 0002_hotel_mvp → 0003_branding → 0004_password_security` 已在 PostgreSQL 容器执行成功。`0002_hotel_mvp` 创建物业/部门/类别/SLA/房间/评论/附件/事件/通知表并扩展用户与工单字段；`0003_branding` 增加品牌字段；`0004_password_security` 增加 `must_change_password`、`token_version`。`property_id` 保持可空并由创建接口补齐默认门店。删除改为软删除（`deleted_at` + `deleted_by_id`），`DELETE /api/work-orders/{id}` 返回 204，仅 `admin` / `engineering_manager` 可删除与恢复。测试使用内存 SQLite + `Base.metadata.create_all`，未在自动化测试中执行 Alembic 升降级。
 
 ## 5. 状态机与事件设计
 
@@ -431,7 +456,7 @@ erDiagram
   - 重新打开：`reopen_count += 1`，清空 `completed_at`/`closed_at`，重置解决截止时间（按剩余 SLA 或新策略，需在配置中明确，默认重新计算）。
 - 自动关闭任务：后台定时扫描 `status=completed` 且 `completed_at + auto_close_hours < now` 的工单，系统身份关闭并记录事件；设计上可采用简单定时任务（如容器内 APScheduler 或独立 cron 命令），保证多实例下幂等（实际实现采用 FastAPI 后台 `housekeeping` 协程，见下方实施说明）。
 
-> **实际实现**：FastAPI lifespan 启动后台 `housekeeping` 协程，首次等待 3600 秒后每小时执行一次：先自动关闭超过 `AUTO_CLOSE_HOURS`（默认 24）的 `completed` 工单并记录系统事件，再尝试投递待发送通知（仅 `SMTP_ENABLED=true` 时真正发送，默认关闭）。`PATCH /api/work-orders/{id}` 仅编辑基础字段并保留旧 `status` 兼容，状态主流程走 `/transitions`；首次响应、完成、关闭、验收、退回、重开时间戳与事件在同一事务内更新。
+> **实际实现**：FastAPI lifespan 启动后台 `housekeeping` 协程，启动后立即执行一次，之后每小时执行一次：先自动关闭超过 `AUTO_CLOSE_HOURS`（默认 24）的 `completed` 工单并记录系统事件，再尝试投递待发送通知（仅 `SMTP_ENABLED=true` 时真正发送，默认关闭）。`PATCH /api/work-orders/{id}` 仅编辑基础字段并保留旧 `status` 兼容，状态主流程走 `/transitions`；首次响应、完成、关闭、验收、退回、重开时间戳与事件在同一事务内更新。
 
 ### 5.2 事件内容要求
 
@@ -482,22 +507,26 @@ erDiagram
 保持 `/api` 前缀与现有 JWT 认证。列表统一分页、筛选、排序；默认 `page=1,size=20`，最大 100，返回 `{items,total,page,size}`。现有无分页列表可保留兼容期，或直接升级并同步修改前端。
 
 > **实际落地接口（与下文设计稿的差异以此为准）**：
-> - 认证与用户：`POST /api/auth/login`、`GET /api/auth/me`；`GET/POST /api/users`、`PATCH /api/users/{id}`、`POST /api/users/{id}/reset-password`、`PATCH /api/users/{id}/role`、`GET /api/users/assignable`。
-> - 元数据与配置：`GET /api/meta`；`GET/PATCH /api/admin/property`；`GET/POST/PATCH/DELETE /api/admin/departments`、`/categories`、`/sla-policies`、`/rooms`（DELETE 为停用）；`GET /api/rooms`、`GET /api/rooms/qr/{qr_token}`（扫码查询无需登录）。
+> - 认证与用户：`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/change-password`；`GET/POST /api/users`、`PATCH /api/users/{id}`、`POST /api/users/{id}/reset-password`、`PATCH /api/users/{id}/role`、`GET /api/users/assignable`。`must_change_password=true` 时除 `/api/auth/me` 与 `/api/auth/change-password` 外所有接口返回 403。
+> - 元数据与配置：`GET /api/meta`；`GET/PATCH /api/admin/property`；`POST/DELETE /api/admin/property/logo|favicon`；`GET /api/branding`、`GET /api/branding/logo`、`GET /api/branding/favicon`（公开）；`GET/POST/PATCH/DELETE /api/admin/departments`、`/categories`、`/sla-policies`、`/rooms`（DELETE 为停用）；`GET /api/rooms`、`GET /api/rooms/qr/{qr_token}`（扫码查询无需登录）。
 > - 工单：`GET/POST /api/work-orders`（列表参数 `page`、`page_size`，响应 `{items,total,page,page_size,pages}`）；`GET /api/work-orders/deleted`；`GET/PATCH/DELETE /api/work-orders/{id}`；`POST /api/work-orders/{id}/restore`；`POST /api/work-orders/{id}/transitions`；`GET/POST /api/work-orders/{id}/comments`、`DELETE .../comments/{comment_id}`；`GET/POST /api/work-orders/{id}/attachments`、`GET .../attachments/{attachment_id}/download`、`DELETE .../attachments/{attachment_id}`；`GET /api/work-orders/{id}/events`。
 > - 报表与运维：`GET /api/reports/summary`、`GET /api/reports/export.csv`、`GET /health`。
 > - `POST /api/work-orders/{id}/assign` 未单独实现，负责人通过 `PATCH /api/work-orders/{id}` 的 `assignee_id` 或 `start`/`reopen` 动作的 `assignee_id` 设置；`room-status` 未单独实现，通过工单 `PATCH` 的 `room_status` 字段维护。
 
 ### 7.1 认证与当前用户
 
-- `POST /api/auth/login`（保持）
-- `GET /api/auth/me`（保持，返回增加部门、角色、值班状态）
-- `POST /api/auth/logout`（可选：前端清理 token；若后续用 httpOnly Cookie 则服务端吊销/清 Cookie）
+- `POST /api/auth/login`：本地或 LDAP 登录，返回 JWT，并在 `must_change_password=true` 时要求先改密。
+- `GET /api/auth/me`：当前登录用户（含部门、角色、值班状态、`must_change_password`）。
+- `POST /api/auth/change-password`：本地用户校验当前密码后自助改密，新密码需满足密码策略且不能与当前密码相同；成功后 `token_version` 递增并返回轮换后的 JWT。LDAP 用户密码由目录服务管理，返回 409。
+- 密码策略：至少 12 位，同时包含字母和数字，不得与邮箱或原密码相同。管理员创建用户、重置密码与 bootstrap 初始管理员均置 `must_change_password=true`。
+- `POST /api/auth/logout`：未实现服务端注销；前端清理 token 即可（当前使用 Bearer JWT，无服务端会话）。
 
 ### 7.2 参考数据与配置
 
 - `GET /api/meta`：实际返回 `{property, departments, categories, sla_policies, technicians, rooms}` 供前端字典使用。
-- `GET/PATCH /api/admin/property`（管理员/工程主管）
+- `GET/PATCH /api/admin/property`（管理员/工程主管；含名称、系统标题、登录副标题、主题色、营业日切换小时、时区）
+- `POST/DELETE /api/admin/property/logo`、`POST/DELETE /api/admin/property/favicon`（上传或恢复默认品牌图片；PNG/JPG/WebP/ICO，按魔数校验，默认上限 2 MB）
+- `GET /api/branding`、`GET /api/branding/logo`、`GET /api/branding/favicon`：公开品牌配置与图片，登录页无需认证即可读取
 - `GET/POST/PATCH/DELETE /api/admin/departments`（管理员/工程主管；DELETE 为停用）
 - `GET/POST/PATCH/DELETE /api/admin/categories`（管理员/工程主管；DELETE 为停用）
 - `GET/POST/PATCH/DELETE /api/admin/rooms`（管理员/工程主管；DELETE 为停用；未实现 CSV 导入）
@@ -568,7 +597,7 @@ erDiagram
 - 表单 label、键盘可操作、弹窗焦点管理。
 - 文案集中到前端字典文件，为后续中英切换预留；首期中文。
 
-> **实际实现**：前端为原生单页应用（`frontend/index.html`、`frontend/app.js`、`frontend/styles.css`），由 Nginx 托管；顶部导航为「工单 / 报表 / 基础配置 / 用户管理」，按角色隐藏无权限入口。已实现筛选分页、新建/编辑工单（含酒店字段与扫码预填）、详情弹窗（状态操作、评论与内部备注、附件上传下载删除、事件时间线）、二维码报修入口、回收站、报表统计卡/条形图/CSV 导出、基础配置（物业/部门/类别/SLA/房间与复制报修链接）、用户管理；响应式断点为 900px 与 640px，390px 视口已验证无横向溢出。未实现底部固定操作栏、相机直传、PWA 离线与多语言切换。
+> **实际实现**：前端为原生单页应用（`frontend/index.html`、`frontend/app.js`、`frontend/styles.css`），由 Nginx 托管；顶部导航为「工单 / 报表 / 基础配置 / 用户管理」，按角色隐藏无权限入口。已实现筛选分页、新建/编辑工单（含酒店字段与扫码预填）、详情弹窗（状态操作、评论与内部备注、附件上传下载删除、事件时间线）、二维码报修入口、回收站、报表统计卡/条形图/CSV 导出、基础配置（物业与品牌/部门/类别/SLA/房间与复制报修链接）、用户管理；登录页与顶栏的徽标、标题、副标题、浏览器标题/favicon 与主题色均由品牌配置动态渲染。首次登录或被重置密码后强制弹出不可取消的改密对话框，顶栏提供“修改密码”入口。响应式断点为 900px 与 640px，390px 视口已验证无横向溢出。未实现底部固定操作栏、相机直传、PWA 离线与多语言切换。
 
 ## 9. 安全、隐私与运维设计
 
@@ -582,7 +611,13 @@ erDiagram
 - 审计：登录失败、LDAP 异常、权限拒绝、工单删除/恢复、用户角色变更记录结构化日志。
 - 健康检查：`/health` 检查数据库连通性；Compose 配置 healthcheck 与 Nginx `depends_on` 条件启动，避免启动瞬间 502。
 
-> **实际实现**：登录限流已在应用侧实现（按 IP + 邮箱滑动窗口，默认 10 次 / 300 秒，可通过 `LOGIN_RATE_LIMIT`、`LOGIN_RATE_WINDOW_SECONDS` 配置）；Nginx 已配置 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`、CSP 及 `client_max_body_size 12m`；API 容器以非 root 用户（uid 10001）运行，数据库与上传目录使用持久卷并在 compose 中配置 healthcheck；LDAP 仅允许 LDAPS 或 StartTLS，不进行明文绑定。HTTPS 证书与 80→443 跳转尚未在仓库内配置，需由部署环境的前置代理或证书挂载完成；审计结构化日志与备份脚本尚未实现。
+> **实际实现**：
+> - **认证与密码**：登录失败按 IP + 邮箱滑动窗口限流（默认 10 次 / 300 秒，`LOGIN_RATE_LIMIT`、`LOGIN_RATE_WINDOW_SECONDS`）；密码至少 12 位且含字母和数字，不得与邮箱或原密码相同；管理员建用户/重置密码与初始管理员强制首次改密，改密或重置后 `token_version` 递增使旧 JWT 立即失效。LDAP 仅允许 LDAPS 或 StartTLS，不进行明文绑定。
+> - **HTTPS 与响应头**：默认 `nginx.conf` 已启用 CSP、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`、`server_tokens off` 与 `client_max_body_size 12m`；生产使用 `docker-compose.prod.yml` + `nginx.prod.conf`，监听 80（301 跳转 HTTPS）与 443（TLS 1.2/1.3、HSTS、安全头），并提供 `/nginx-health` 健康检查。`scripts/generate-self-signed-cert.sh` 可生成测试证书；正式证书放入 `certs/tls/`（已 `.gitignore`）。未内置 ACME 自动签发。
+> - **上传安全**：附件与品牌图片均按文件头魔数识别真实类型并核对扩展名/`Content-Type`，拒绝 SVG/HTML/可执行文件与伪装文件；下载使用工单可见性校验与 basename 防路径穿越。
+> - **容器与日志**：API 镜像以非 root 用户（uid 10001）运行；数据库与上传目录使用持久卷；各服务配置 `json-file` 日志轮转（`LOG_MAX_SIZE`/`LOG_MAX_FILE`，默认 10 MB × 5）；Compose 中 db/api/nginx 均配置 healthcheck；有 `.dockerignore`。
+> - **备份恢复**：`scripts/backup.sh` 打包 PostgreSQL 自定义格式 dump、附件卷 tar 与 sha256 清单，并按 `BACKUP_RETENTION_DAYS`（默认 14 天）清理；`scripts/restore.sh` 停止 `nginx`/`api`、覆盖附件卷、`pg_restore --clean --if-exists --single-transaction` 重建数据库后重启服务。已完成真实环境恢复演练；未实现异机/对象存储自动复制。
+> - **审计日志**：应用记录登录失败、LDAP 异常、权限拒绝等日志，但尚未接入集中式日志平台或提供审计查询页面。
 
 ### 9.2 隐私与合规
 
@@ -597,7 +632,7 @@ erDiagram
 - 导出与报表：按月聚合可加汇总表或物化视图（后期）；首期实时查询加日期范围限制。
 - 附件：本地卷存储首期足够；后续可迁对象存储（MinIO/S3），表保留 `storage_key` 即可。
 - 日志：统一 JSON 日志可选，保留 `uvicorn` 访问日志；错误上报到集中日志（按部署条件）。
-- 备份：`pg_dump` 定时任务 + 上传目录增量备份，恢复演练纳入验收。
+- 备份：`pg_dump` + 上传目录打包（已提供 `scripts/backup.sh` / `scripts/restore.sh` 并完成恢复演练），建议配置定时任务并将备份复制到异机/对象存储。
 
 ## 10. 通知与外部集成
 
@@ -649,20 +684,20 @@ erDiagram
 
 目标：让酒店客房/工程日常报修闭环可用、可统计。
 
-> **实施状态：已完成（2026-12-31）**。以下列出的 Phase 1 数据库、后端、前端、运维范围均已落地，验收结果见第 15 节。
+> **实施状态：已完成（2026-12-31）**。以下列出的 Phase 1 数据库、后端、前端、运维范围均已落地（品牌定制与上线加固见 15.5、15.6），验收结果见第 15 节。
 
 - 数据库迁移：门店默认记录、部门、类别、房间、SLA 策略、工单扩展字段、评论、附件、事件、软删除、用户扩展。
 - 后端：参考数据接口、工单分页筛选搜索、新状态机与事件、评论、附件上传下载、SLA 计算、验收与自动关闭定时任务、基础报表与 CSV 导出、邮件通知、登录限流与 `/health` 数据库检查。
 - 前端：筛选栏与分页、新建表单（位置/类别/拍照）、详情时间线与评论/附件、移动端适配、扫码报修落地页、验收与退回操作、管理页面（部门/类别/房间/SLA 基础维护）。
-- 运维：HTTPS（或明确由前置代理负责）、上传卷、备份脚本、Nginx 安全头与限制。
+- 运维：HTTPS 生产覆盖配置、上传卷、备份恢复脚本、Nginx 安全头与限制、日志轮转与健康检查。
 - 验收标准：
   - 客房员工手机扫码创建工单并自动带出房号；
   - 技术员移动端接单、上传前后照片、填写结果并提交完工；
   - 报修人验收通过/退回，超时未验收自动关闭；
   - 主管可按楼层/类别/状态/逾期筛选并导出月度报表；
   - 报修人无法看到他人或内部信息；越权访问返回 404/403；
-  - 现有测试保持通过，新增状态机、权限、分页、附件校验、SLA 计算、软删除等测试；实际共 18 项测试全部通过（认证/LDAP 7 项、工单基础 4 项、酒店功能 7 项）；
-  - Alembic 增量迁移已在 PostgreSQL 容器执行成功（`0001_initial -> 0002_hotel_mvp`），旧数据兼容策略生效；自动化测试使用内存 SQLite，未覆盖 Alembic 升降级。
+  - 自动化测试全部通过；当前共 25 项（认证/LDAP 7 项、工单基础 4 项、酒店功能 7 项、品牌定制 3 项、密码与附件安全 4 项）；
+  - Alembic 增量迁移已在 PostgreSQL 容器执行成功（`0001_initial → 0002_hotel_mvp → 0003_branding → 0004_password_security`），旧数据兼容策略生效；自动化测试使用内存 SQLite，未覆盖 Alembic 升降级。
 
 ### Phase 2：效率与闭环增强
 
@@ -706,7 +741,7 @@ erDiagram
 > 7. 附件：单文件 ≤ 10MB，保存到 `uploads_data` 卷；未实现保留期限与对象存储。
 > 8. 历史数据：新增位置/类别等字段可空，未填时展示“未分类/未填写”。
 > 9. 时区与营业日：默认 `Asia/Shanghai`；`business_day_start_hour` 字段已存在但报表尚未按营业日切分。
-> 10. 安全合规：Nginx 安全头、上传限制、应用侧登录限流、非 root 容器已启用；HTTPS 证书与备份脚本需在部署环境补充。
+> 10. 安全合规：Nginx 安全头、上传魔数校验、应用侧登录限流、非 root 容器、强制首次改密、HTTPS 生产配置与备份恢复脚本均已落地；正式受信任证书、ACME 自动签发、异机备份与等保要求由部署环境落实。
 
 ## 14. 附：现有接口/模型与改造映射
 
@@ -731,41 +766,46 @@ erDiagram
 
 | 模块 | 实现文件 | 说明 |
 | --- | --- | --- |
-| 数据模型与迁移 | `app/models.py`、`alembic/versions/0002_hotel_mvp.py` | 门店/部门/类别/SLA/房间、用户扩展、工单扩展、评论/附件/事件/通知、软删除与验收字段 |
-| 登录与用户 | `app/routes_auth.py`、`app/routes_users.py`、`app/rate_limit.py`、`app/ldap_client.py` | 本地账号 + LDAP（LDAPS/StartTLS）+ 本地管理员后备；JWT；登录失败限流；管理端用户 CRUD、角色/部门/值班/停用、重置密码 |
-| 工单与状态机 | `app/routes_work_orders.py`、`app/services.py` | 分页筛选、创建/编辑/指派、8 个状态动作、事件时间线、评论与内部备注、附件、回收站、SLA 匹配与超时计算 |
-| 基础配置与二维码 | `app/routes_admin.py`、`app/bootstrap.py` | `/api/meta`、物业/部门/类别/SLA/房间管理、扫码房间查询、初始化示例酒店及 5 部门/11 类别/5 SLA/10 房间 |
+| 数据模型与迁移 | `app/models.py`、`alembic/versions/0001_initial.py`～`0004_password_security.py` | 门店/部门/类别/SLA/房间、用户与工单扩展、评论/附件/事件/通知、软删除与验收字段、品牌字段、密码安全字段 |
+| 登录与用户 | `app/routes_auth.py`、`app/routes_users.py`、`app/passwords.py`、`app/auth.py`、`app/rate_limit.py`、`app/ldap_auth.py` | 本地账号 + LDAP（LDAPS/StartTLS）+ 本地管理员后备；JWT + `token_version`；登录失败限流；密码策略与强制首次改密；管理端用户 CRUD、角色/部门/值班/停用、重置密码 |
+| 工单与状态机 | `app/routes_work_orders.py`、`app/services.py` | 分页筛选、创建/编辑/指派、8 个状态动作、事件时间线、评论与内部备注、附件魔数校验、回收站、SLA 匹配与超时计算 |
+| 基础配置、品牌与二维码 | `app/routes_admin.py`、`app/bootstrap.py` | `/api/meta`、公开品牌接口、物业/部门/类别/SLA/房间管理、扫码房间查询、初始化物业及 5 部门/11 类别/5 SLA（示例房默认不生成） |
 | 报表 | `app/routes_reports.py` | 汇总统计、筛选与 CSV 导出 |
-| 后台任务与运维 | `app/main.py`、`Dockerfile`、`docker-compose.yml`、`nginx.conf` | 自动关闭与通知投递 housekeeping、`/health`、非 root 容器、上传卷、healthcheck、Nginx 安全头与 12m 上传限制 |
-| 前端 | `frontend/index.html`、`frontend/app.js`、`frontend/styles.css` | 原生中文单页应用：登录、工单列表/详情/新建/编辑、评论附件、状态操作、扫码入口、回收站、报表、基础配置、用户管理、移动端响应式 |
-| 文档与配置 | `README.md`、`.env.example` | 部署、环境变量、LDAP（iRedMail/OpenLDAP）配置、API 清单 |
+| 后台任务与运维 | `app/main.py`、`Dockerfile`、`docker-compose.yml`、`docker-compose.prod.yml`、`nginx.conf`、`nginx.prod.conf`、`scripts/*.sh` | 启动即执行并每小时运行的 housekeeping、`/health` 与 `/nginx-health`、非 root 容器、上传卷、日志轮转、healthcheck、Nginx 安全头/HTTPS/上传限制、证书生成与备份恢复脚本 |
+| 前端 | `frontend/index.html`、`frontend/app.js`、`frontend/styles.css` | 原生中文单页应用：登录与首次改密、品牌动态渲染、工单列表/详情/新建/编辑、评论附件、状态操作、扫码入口、回收站、报表、基础配置、用户管理、移动端响应式 |
+| 文档与配置 | `docs/hotel-workorder-design.md`、`README.md`、`.env.example` | 详细设计、部署、环境变量、LDAP（iRedMail/OpenLDAP）配置、备份恢复与 API 清单 |
 
 ### 15.2 与设计稿的主要差异
 
 1. **权限模型**：`technician` 与 `admin` / `engineering_manager` 同属处理岗，可处理全部工单；`department_manager` 按报修部门或本人创建范围查看并可验收/退回/取消/重开/查看报表；报修人仅本人创建工单。基础配置与软删除/恢复仅 `admin` / `engineering_manager`，用户管理仅 `admin`。
 2. **状态流转**：动作枚举为 `start`、`pending`、`complete`、`accept`、`return`、`close`、`reopen`、`cancel`；无独立 `assign` 端点（PATCH `assignee_id` 或 `start`/`reopen` 指定负责人）；`close` 支持处理岗快速关闭；`accept` 评分与验收备注可选；`return` 必填原因。
 3. **SLA 与逾期**：按自然时间计算，未实现仅营业时间；超时仅动态标记，未实现定时升级通知/自动改派；自动关闭由每小时 housekeeping 执行，默认 24 小时可配置。
-4. **附件**：类型枚举为 `onsite`/`completion`/`invoice`/`other`；支持 JPG/JPEG/PNG/WebP/HEIC/HEIF/PDF/TXT，默认单文件 10MB；未限制单工单数量，未做图片转码/EXIF 清除。
+4. **附件**：类型枚举为 `onsite`/`completion`/`invoice`/`other`；支持 JPG/JPEG/PNG/WebP/HEIC/HEIF/PDF/TXT，默认单文件 10MB；上传按文件头魔数校验并与扩展名/`Content-Type` 交叉核对；未限制单工单数量，未做图片转码/EXIF 清除。
 5. **基础配置**：类别支持默认优先级与默认部门，未实现两级父子类别与类别级 SLA；房间管理支持新增/停用/复制报修链接，未实现 CSV 批量导入；删除均为停用。
 6. **报表**：已实现状态计数、响应/解决超时、平均解决时长、平均验收评分、验收率及类别/部门/楼栋/优先级分布；未实现首次响应时长、重新打开率、来源/负责人分布、高故障点位与营业日切分。
-7. **暂未实施（后续阶段）**：资产台账、备件库存、供应商合同、巡检/预防性维护、值班排班、PMS 对接、多门店隔离、企业微信/钉钉、对象存储、证书自动签发（ACME）、异地备份与恢复自动化、共享存储登录限流。
+7. **暂未实施（后续阶段）**：资产台账、备件库存、供应商合同、巡检/预防性维护、值班排班、PMS 对接、多门店隔离、企业微信/钉钉、对象存储、证书自动签发（ACME）、异机备份复制、多实例共享登录限流。
 8. **接口路径**：以第 7 节“实际落地接口”说明及 `README.md` 为准；`/api/rooms/qr/{qr_token}` 允许未登录查询，登录后创建工单携带 `room_qr_token`。
+9. **品牌与安全加固**：品牌配置（15.5）与生产上线加固（15.6）为 Phase 1 验收后的增补，已包含在当前版本中。
 
 ### 15.3 验证结果
 
-- 自动化测试：18 项全部通过（`tests/test_auth.py` 7 项、`tests/test_work_orders.py` 4 项、`tests/test_hotel_features.py` 7 项），覆盖本地/LDAP 登录与 LDAP 故障降级、权限与可见范围、状态机与验收、评论内部备注、附件校验与下载、SLA/筛选/软删除、报表与部门主管范围、用户管理与登录限流、自动关闭与健康检查。
+- 自动化测试：25 项全部通过（`tests/test_auth.py` 7 项、`tests/test_work_orders.py` 4 项、`tests/test_hotel_features.py` 7 项、`tests/test_branding.py` 3 项、`tests/test_security.py` 4 项），覆盖本地/LDAP 登录与 LDAP 故障降级、权限与可见范围、状态机与验收、评论内部备注、附件校验与下载、SLA/筛选/软删除、报表与部门主管范围、用户管理与登录限流、自动关闭与健康检查、品牌定制、首次改密与令牌失效、密码策略、附件伪装拦截。
 - 代码检查：Python `compileall` 通过。
-- 真实环境：Docker Compose 中 PostgreSQL 执行 `0002_hotel_mvp` 迁移成功；db/api 均为 healthy，Nginx 正常运行；`GET /health` 返回 200；Nginx 安全响应头与 12m 限制生效。
-- 接口冒烟：管理员登录、`/api/auth/me`、`/api/meta`（5 部门/11 类别/5 SLA/10 房间）、工单列表、报表、扫码房间查询、前端静态资源均返回 200；真实附件上传、下载内容一致并删除成功（写入 `/data/uploads` 卷）。
-- 浏览器验收：登录、从 `/?qr={token}` 扫码自动带入房间并创建来源为 `qr_code` 的工单、类别默认优先级带入（空调暖通→高）、SLA 截止时间计算、开始处理流转、详情时间线、报表统计、基础配置列表、用户管理、390px 移动端布局均正常，控制台无 JS 错误。
-- 验收时保留一条示例工单 `WO-20261231-FAF4F1DF`（主楼 1 101「101房空调不制冷」，处理中）用于体验。
+- 真实环境：Docker Compose 中 PostgreSQL 依次执行 `0002_hotel_mvp`、`0003_branding`、`0004_password_security` 迁移成功；db/api/nginx 均为 healthy；`GET /health` 与 `GET /nginx-health` 返回 200；Nginx 安全响应头与 12m 上传限制生效。
+- 生产覆盖配置：`docker-compose.prod.yml` + `nginx.prod.conf` 在真实环境验证：HTTP 80 返回 301 跳转 HTTPS，HTTPS `GET /health` 返回 200，`GET /nginx-health` 返回 200；自签证书测试通过。
+- 备份恢复：真实环境完成一次“备份→恢复→健康检查”演练，附件与数据库恢复一致。
+- 接口冒烟：管理员登录、`/api/auth/me`、`/api/meta`、`/api/branding`、工单列表、报表、扫码房间查询、前端静态资源均返回 200；真实附件上传、下载内容一致并删除成功（写入 `/data/uploads` 卷）；伪装附件与非法品牌图片返回 422。
+- 浏览器验收：登录与首次改密、从 `/?qr={token}` 扫码自动带入房间并创建来源为 `qr_code` 的工单、类别默认优先级带入（空调暖通→高）、SLA 截止时间计算、开始处理流转、详情时间线、报表统计、品牌上传/恢复默认、基础配置列表、用户管理、390px 移动端布局均正常，控制台无 JS 错误。
+- 当前实例已清理验收阶段的示例工单与 10 间示例房，新部署默认不再生成示例房。
 
 ### 15.4 运行方式
 
-- 访问地址：`http://127.0.0.1:8080`（可通过 `HTTP_PORT` 修改）。
-- 初始管理员：`admin@example.com`，密码由 `.env` 中 `BOOTSTRAP_ADMIN_PASSWORD` 指定。
-- 启动：`docker compose up -d --build`（旧版 Docker 可用 `docker-compose`）；API 容器启动时自动执行迁移与初始化。
-- 配置参考：`.env.example` 与 `README.md`。
+- **本地/演示（HTTP）**：`docker compose up -d --build`（旧版 Docker 用 `docker-compose`），访问 `http://127.0.0.1:8080`（可通过 `HTTP_PORT` 修改）。API 容器启动时自动执行数据库迁移与初始化。
+- **生产（HTTPS）**：准备 `certs/tls/fullchain.pem` 与 `certs/tls/privkey.pem`（测试可用 `TLS_HOSTNAME=workorder.example.com bash scripts/generate-self-signed-cert.sh`），执行 `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`，对外监听 80/443。
+- **初始管理员**：由 `.env` 中 `BOOTSTRAP_ADMIN_EMAIL` 指定（默认示例 `admin@example.com`），初始密码由 `BOOTSTRAP_ADMIN_PASSWORD` 指定；首次登录必须修改密码。
+- **初始化数据**：物业名称/编码由 `BOOTSTRAP_PROPERTY_NAME` / `BOOTSTRAP_PROPERTY_CODE` 决定；示例房默认不生成，仅在 `BOOTSTRAP_SEED_SAMPLE_ROOMS=true` 时创建。
+- **备份恢复**：`sudo -A ./scripts/backup.sh` 备份数据库与附件卷，`sudo -A ./scripts/restore.sh <db.dump> <uploads.tar.gz>` 恢复。
+- 配置与部署细节参考 `.env.example` 与 `README.md`。
 
 ### 15.5 后续增补：品牌定制（2026-12-31）
 
@@ -773,7 +813,7 @@ erDiagram
 - 接口：公开 `GET /api/branding`、`GET /api/branding/logo`、`GET /api/branding/favicon`；管理员/工程主管通过 `PATCH /api/admin/property` 更新标题、副标题、主题色与营业日切换小时，通过 `POST/DELETE /api/admin/property/logo|favicon` 上传或恢复默认图片。
 - 上传校验：仅 PNG/JPG/WebP/ICO，按文件头魔数识别真实类型，拒绝 SVG 与伪装文件，默认上限 2 MB（`MAX_BRANDING_BYTES`）；文件存于 `UPLOAD_DIR/branding/`，替换或删除时清理旧文件。
 - 前端：登录页徽标/标题/副标题、顶栏徽标、浏览器标题与 favicon、主题色（派生 hover/soft 色）均由品牌配置动态渲染；基础配置页提供预览、上传与恢复默认操作。
-- 验证：新增 `tests/test_branding.py` 3 项测试，全套 21 项测试通过。
+- 验证：新增 `tests/test_branding.py` 3 项测试，当时全套 21 项测试通过（加入安全测试后现为 25 项）。
 
 ### 15.6 上线加固（生产化，2026-12-31）
 
@@ -787,4 +827,4 @@ erDiagram
 
 ---
 
-本文档对应 Phase 1（酒店化基础）已实施版本；后续阶段需求与第 13 节待确认事项在进入 Phase 2 前再行评审与更新。
+本文档（v1.1，2026-12-31）对应 Phase 1（酒店化基础）实施验收、品牌定制与上线加固后的版本；后续阶段需求与第 13 节待确认事项在进入 Phase 2 前再行评审与更新。
