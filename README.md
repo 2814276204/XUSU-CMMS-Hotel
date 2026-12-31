@@ -2,8 +2,6 @@
 
 面向酒店行业的轻量工单系统，使用 FastAPI、PostgreSQL、原生 HTML/JavaScript、Nginx 与 Docker Compose。覆盖客房/公区扫码报修、工程派工、SLA 跟踪、验收退回、评论附件、基础配置、报表导出和本地/LDAP 登录。
 
-本项目为独立实现，业务模型参考通用工单流程设计，未复制 Atlas CMMS 的源码、界面资源或品牌内容。
-
 ## 当前范围
 
 - 角色：`admin` 管理员、`engineering_manager` 工程主管、`technician` 技术员、`department_manager` 部门主管、`requester` 报修人
