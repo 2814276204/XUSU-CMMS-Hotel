@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" id="theme-color-meta" content="#0f766e" />
+    <title id="page-title">酒店工单系统</title>
+    <link id="favicon-link" rel="icon" href="data:," />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main id="login-view" class="auth-shell">
+      <section class="auth-card">
+        <div class="brand-mark" id="login-brand-mark">
+          <img id="login-brand-image" alt="" hidden />
+          <span id="login-brand-text">酒</span>
+        </div>
+        <h1 id="login-title">酒店工单系统</h1>
+        <p class="muted" id="login-subtitle">客房报修、工程派工、验收与 SLA 管理</p>
+        <form id="login-form" class="stack">
+          <label>
+            邮箱
+            <input id="login-email" type="email" autocomplete="username" required placeholder="name@hotel.com" />
+          </label>
+          <label>
+            密码
+            <input id="login-password" type="password" autocomplete="current-password" required />
+          </label>
+          <button type="submit" class="primary">登录</button>
+          <p id="login-error" class="error" role="alert"></p>
+        </form>
+        <p class="muted auth-tip">支持本地账号、企业 LDAP 登录；管理员请使用初始化账号。</p>
+      </section>
+    </main>
+
+    <div id="app-view" class="app-shell" hidden>
+      <header class="topbar">
+        <div class="topbar-brand">
+          <span class="brand-mini" id="topbar-brand-mark">
+            <img id="topbar-brand-image" alt="" hidden />
+            <span id="topbar-brand-text">酒</span>
+          </span>
+          <div>
+            <strong class="app-title" id="property-title">酒店工单系统</strong>
+            <span id="user-label" class="muted"></span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="change-password-button" type="button" class="secondary">修改密码</button>
+          <button id="logout-button" type="button" class="secondary">退出登录</button>
+        </div>
+      </header>
+
+      <nav class="tabs" aria-label="主导航">
+        <button type="button" class="tab active" data-view="workorders">工单</button>
+        <button id="reports-tab" type="button" class="tab" data-view="reports" hidden>报表</button>
+        <button id="admin-tab" type="button" class="tab" data-view="admin" hidden>基础配置</button>
+        <button id="users-tab" type="button" class="tab" data-view="users" hidden>用户管理</button>
+      </nav>
+
+      <main class="content">
+        <section id="workorders-view">
+          <div class="section-heading">
+            <div>
+              <h2>工单列表</h2>
+              <p class="muted">按位置、类别、状态、SLA 跟踪酒店维修工单</p>
+            </div>
+            <div class="heading-actions">
+              <button id="recycle-button" type="button" class="secondary" hidden>回收站</button>
+              <button id="new-workorder-button" type="button" class="primary">新建工单</button>
+            </div>
+          </div>
+
+          <form id="filters-form" class="panel filters-grid">
+            <label class="span-2">
+              关键词
+              <input id="filter-q" placeholder="工单号 / 标题 / 房号 / 位置说明" maxlength="100" />
+            </label>
+            <label>
+              状态
+              <select id="filter-status">
+                <option value="">全部状态</option>
+                <option value="open">待处理</option>
+                <option value="in_progress">处理中</option>
+                <option value="pending">挂起</option>
+                <option value="completed">待验收</option>
+                <option value="closed">已关闭</option>
+                <option value="canceled">已取消</option>
+              </select>
+            </label>
+            <label>
+              优先级
+              <select id="filter-priority">
+                <option value="">全部优先级</option>
+                <option value="urgent">紧急</option>
+                <option value="high">高</option>
+                <option value="medium">中</option>
+                <option value="low">低</option>
+              </select>
+            </label>
+            <label>
+              维修类别
+              <select id="filter-category"><option value="">全部类别</option></select>
+            </label>
+            <label>
+              楼栋
+              <input id="filter-building" maxlength="32" placeholder="如：主楼" />
+            </label>
+            <label>
+              房号
+              <input id="filter-room" maxlength="32" placeholder="如：301" />
+            </label>
+            <label>
+              负责人
+              <select id="filter-assignee"><option value="">全部</option></select>
+            </label>
+            <label>
+              排序
+              <select id="filter-sort">
+                <option value="created_desc">最新创建</option>
+                <option value="priority_desc">优先级优先</option>
+                <option value="resolution_due_asc">SLA 截止优先</option>
+                <option value="updated_desc">最近更新</option>
+                <option value="created_asc">最早创建</option>
+              </select>
+            </label>
+            <div class="filter-checks span-2">
+              <label class="check"><input id="filter-unassigned" type="checkbox" /> 仅未分配</label>
+              <label class="check"><input id="filter-overdue" type="checkbox" /> 仅超时</label>
+              <label class="check"><input id="filter-mine" type="checkbox" /> 我创建的</label>
+              <label class="check"><input id="filter-assigned-to-me" type="checkbox" /> 我负责的</label>
+              <button type="submit" class="primary">筛选</button>
+              <button id="reset-filters-button" type="button" class="secondary">重置</button>
+            </div>
+          </form>
+
+          <p id="workorder-message" class="notice" role="status"></p>
+          <div id="workorder-list" class="card-list"></div>
+          <div id="pagination" class="pagination" hidden>
+            <button id="prev-page-button" type="button" class="secondary">上一页</button>
+            <span id="page-label" class="muted"></span>
+            <button id="next-page-button" type="button" class="secondary">下一页</button>
+          </div>
+        </section>
+
+        <section id="reports-view" hidden>
+          <div class="section-heading">
+            <div>
+              <h2>报表与导出</h2>
+              <p class="muted">工单量、SLA 超时、验收评分与分布统计</p>
+            </div>
+            <button id="export-csv-button" type="button" class="primary">导出 CSV</button>
+          </div>
+          <form id="report-filters-form" class="panel filters-grid">
+            <label>
+              开始时间
+              <input id="report-from" type="datetime-local" />
+            </label>
+            <label>
+              结束时间
+              <input id="report-to" type="datetime-local" />
+            </label>
+            <label>
+              楼栋
+              <input id="report-building" maxlength="32" />
+            </label>
+            <label>
+              优先级
+              <select id="report-priority">
+                <option value="">全部</option>
+                <option value="urgent">紧急</option>
+                <option value="high">高</option>
+                <option value="medium">中</option>
+                <option value="low">低</option>
+              </select>
+            </label>
+            <label>
+              状态
+              <select id="report-status">
+                <option value="">全部</option>
+                <option value="open">待处理</option>
+                <option value="in_progress">处理中</option>
+                <option value="pending">挂起</option>
+                <option value="completed">待验收</option>
+                <option value="closed">已关闭</option>
+                <option value="canceled">已取消</option>
+              </select>
+            </label>
+            <label>
+              维修类别
+              <select id="report-category"><option value="">全部类别</option></select>
+            </label>
+            <div class="span-2 filter-checks">
+              <button type="submit" class="primary">刷新统计</button>
+            </div>
+          </form>
+          <p id="report-message" class="notice" role="status"></p>
+          <div id="report-cards" class="stat-grid"></div>
+          <div id="report-buckets" class="bucket-grid"></div>
+        </section>
+
+        <section id="admin-view" hidden>
+          <div class="section-heading">
+            <div>
+              <h2>基础配置</h2>
+              <p class="muted">物业、部门、维修类别、SLA 策略与房间二维码</p>
+            </div>
+          </div>
+          <p id="admin-message" class="notice" role="status"></p>
+
+          <div class="admin-grid">
+            <section class="panel">
+              <h3>物业信息与品牌</h3>
+              <form id="property-form" class="stack">
+                <label>物业名称<input id="property-name" maxlength="200" required /></label>
+                <label>系统标题<input id="property-app-title" maxlength="100" placeholder="酒店工单系统" /></label>
+                <label>登录页副标题<input id="property-login-subtitle" maxlength="200" placeholder="客房报修、工程派工、验收与 SLA 管理" /></label>
+                <label>
+                  主题色
+                  <span class="color-input-row">
+                    <input id="property-primary-color-picker" type="color" value="#0f766e" aria-label="选择主题色" />
+                    <input id="property-primary-color" maxlength="7" placeholder="#0f766e" pattern="^#[0-9a-fA-F]{6}$" aria-label="主题色十六进制值" />
+                  </span>
+                </label>
+                <label>时区<input id="property-timezone" maxlength="64" required placeholder="Asia/Shanghai" /></label>
+                <label>营业日切换小时<input id="property-business-day-hour" type="number" min="0" max="23" value="0" /></label>
+                <button type="submit" class="primary">保存物业信息</button>
+              </form>
+              <div class="brand-uploads">
+                <div class="brand-upload-row">
+                  <span class="brand-preview" id="logo-preview">
+                    <img id="logo-preview-image" alt="当前徽标" hidden />
+                    <span id="logo-preview-text">酒</span>
+                  </span>
+                  <div class="brand-upload-actions">
+                    <label class="link-button file-button">
+                      上传徽标
+                      <input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp,image/x-icon" hidden />
+                    </label>
+                    <button id="remove-logo-button" type="button" class="link-button" hidden>恢复默认</button>
+                  </div>
+                </div>
+                <div class="brand-upload-row">
+                  <span class="brand-preview brand-preview-small" id="favicon-preview">
+                    <img id="favicon-preview-image" alt="当前浏览器图标" hidden />
+                    <span id="favicon-preview-text">图</span>
+                  </span>
+                  <div class="brand-upload-actions">
+                    <label class="link-button file-button">
+                      上传浏览器图标
+                      <input id="favicon-file" type="file" accept="image/png,image/jpeg,image/webp,image/x-icon" hidden />
+                    </label>
+                    <button id="remove-favicon-button" type="button" class="link-button" hidden>恢复默认</button>
+                  </div>
+                </div>
+                <p class="muted brand-hint">支持 PNG / JPG / WebP / ICO，≤ 2 MB；未上传时徽标显示系统标题首字。</p>
+              </div>
+            </section>
+
+            <section class="panel">
+              <h3>部门</h3>
+              <form id="department-form" class="compact-form">
+                <input id="department-name" placeholder="部门名称" maxlength="100" required />
+                <input id="department-code" placeholder="部门编码" maxlength="64" required />
+                <select id="department-kind">
+                  <option value="engineering">工程</option>
+                  <option value="housekeeping">客房</option>
+                  <option value="front_office">前厅</option>
+                  <option value="fnb">餐饮</option>
+                  <option value="security">安保</option>
+                  <option value="other">其他</option>
+                </select>
+                <button type="submit" class="primary">新增</button>
+              </form>
+              <div id="department-list" class="admin-list"></div>
+            </section>
+
+            <section class="panel">
+              <h3>维修类别</h3>
+              <form id="category-form" class="compact-form">
+                <input id="category-name" placeholder="类别名称" maxlength="100" required />
+                <select id="category-priority">
+                  <option value="">无默认优先级</option>
+                  <option value="urgent">紧急</option>
+                  <option value="high">高</option>
+                  <option value="medium">中</option>
+                  <option value="low">低</option>
+                </select>
+                <select id="category-team"><option value="">无默认部门</option></select>
+                <button type="submit" class="primary">新增</button>
+              </form>
+              <div id="category-list" class="admin-list"></div>
+            </section>
+
+            <section class="panel">
+              <h3>SLA 策略</h3>
+              <form id="sla-form" class="compact-form">
+                <input id="sla-name" placeholder="策略名称" maxlength="120" required />
+                <select id="sla-priority">
+                  <option value="">通用</option>
+                  <option value="urgent">紧急</option>
+                  <option value="high">高</option>
+                  <option value="medium">中</option>
+                  <option value="low">低</option>
+                </select>
+                <input id="sla-response" type="number" min="1" placeholder="响应分钟" required />
+                <input id="sla-resolution" type="number" min="1" placeholder="解决分钟" required />
+                <button type="submit" class="primary">新增</button>
+              </form>
+              <div id="sla-list" class="admin-list"></div>
+            </section>
+
+            <section class="panel panel-wide">
+              <h3>房间与二维码</h3>
+              <form id="room-form" class="compact-form">
+                <input id="room-building" placeholder="楼栋" maxlength="32" value="主楼" />
+                <input id="room-floor" placeholder="楼层" maxlength="16" />
+                <input id="room-number" placeholder="房号" maxlength="32" required />
+                <select id="room-area-type">
+                  <option value="room">客房</option>
+                  <option value="public">公共区域</option>
+                  <option value="back_of_house">后勤区域</option>
+                  <option value="outdoor">室外区域</option>
+                </select>
+                <select id="room-status">
+                  <option value="saleable">正常可售</option>
+                  <option value="oos">停售 OOS</option>
+                  <option value="ooo">维修 OOO</option>
+                </select>
+                <button type="submit" class="primary">新增房间</button>
+              </form>
+              <div id="room-list" class="admin-list"></div>
+            </section>
+          </div>
+        </section>
+
+        <section id="users-view" hidden>
+          <div class="section-heading">
+            <div>
+              <h2>用户管理</h2>
+              <p class="muted">创建本地账号、分配部门角色、停用账号与重置密码</p>
+            </div>
+          </div>
+          <p id="users-message" class="notice" role="status"></p>
+          <form id="create-user-form" class="panel grid-form">
+            <h3>新建本地账号</h3>
+            <label>姓名<input id="new-user-name" maxlength="200" required /></label>
+            <label>邮箱<input id="new-user-email" type="email" required /></label>
+            <label>初始密码<input id="new-user-password" type="password" minlength="12" required autocomplete="new-password" /></label>
+            <label>
+              角色
+              <select id="new-user-role">
+                <option value="requester">报修人</option>
+                <option value="department_manager">部门主管</option>
+                <option value="technician">技术员</option>
+                <option value="engineering_manager">工程主管</option>
+                <option value="admin">管理员</option>
+              </select>
+            </label>
+            <label>部门<select id="new-user-department"><option value="">未指定</option></select></label>
+            <label>电话<input id="new-user-phone" maxlength="32" /></label>
+            <label>职位<input id="new-user-job" maxlength="100" /></label>
+            <label class="check user-checks"><input id="new-user-duty" type="checkbox" /> 当前值班</label>
+            <div class="span-2"><button type="submit" class="primary">创建账号</button></div>
+          </form>
+          <div id="user-list" class="card-list"></div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="workorder-dialog" class="dialog">
+      <form id="workorder-form" class="stack">
+        <div class="dialog-heading">
+          <h2 id="workorder-dialog-title">新建工单</h2>
+          <button type="button" class="icon-button" data-close-dialog="workorder-dialog" aria-label="关闭">×</button>
+        </div>
+        <input id="workorder-id" type="hidden" />
+        <input id="workorder-qr-token" type="hidden" />
+        <p id="qr-room-hint" class="qr-hint" hidden></p>
+        <label>标题<input id="workorder-title" maxlength="200" required /></label>
+        <label>描述<textarea id="workorder-description" rows="3" maxlength="20000"></textarea></label>
+        <div class="form-row">
+          <label>
+            维修类别
+            <select id="workorder-category"><option value="">未分类</option></select>
+          </label>
+          <label>
+            优先级
+            <select id="workorder-priority">
+              <option value="low">低</option>
+              <option value="medium" selected>中</option>
+              <option value="high">高</option>
+              <option value="urgent">紧急</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            来源
+            <select id="workorder-source">
+              <option value="manual">手工创建</option>
+              <option value="phone">电话报修</option>
+              <option value="qr_code">扫码报修</option>
+              <option value="inspection">巡检发现</option>
+              <option value="pms">PMS</option>
+              <option value="other">其他</option>
+            </select>
+          </label>
+          <label>
+            报修部门
+            <select id="workorder-department"><option value="">未指定</option></select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>楼栋<input id="workorder-building" maxlength="32" placeholder="如：主楼" /></label>
+          <label>楼层<input id="workorder-floor" maxlength="16" placeholder="如：3" /></label>
+        </div>
+        <div class="form-row">
+          <label>房号 / 位置<input id="workorder-room" maxlength="32" placeholder="如：301" /></label>
+          <label>
+            区域类型
+            <select id="workorder-area-type">
+              <option value="">未指定</option>
+              <option value="room">客房</option>
+              <option value="public">公共区域</option>
+              <option value="back_of_house">后勤区域</option>
+              <option value="outdoor">室外区域</option>
+            </select>
+          </label>
+        </div>
+        <label>位置说明<input id="workorder-location-note" maxlength="200" placeholder="如：靠近电梯口 / 卫生间" /></label>
+        <div class="form-row">
+          <label>
+            影响程度
+            <select id="workorder-impact">
+              <option value="none">无影响</option>
+              <option value="low">轻微</option>
+              <option value="medium">中等</option>
+              <option value="high">严重影响</option>
+            </select>
+          </label>
+          <label>
+            房态
+            <select id="workorder-room-status">
+              <option value="">未指定</option>
+              <option value="saleable">正常可售</option>
+              <option value="oos">停售 OOS</option>
+              <option value="ooo">维修 OOO</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>截止时间<input id="workorder-due" type="datetime-local" /></label>
+          <label id="workorder-assignee-field" hidden>负责人<select id="workorder-assignee"><option value="">未分配</option></select></label>
+        </div>
+        <p id="workorder-edit-hint" class="muted"></p>
+        <p id="workorder-form-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="secondary" data-close-dialog="workorder-dialog">取消</button>
+          <span class="spacer"></span>
+          <button id="save-workorder-button" type="submit" class="primary">保存工单</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="detail-dialog" class="dialog dialog-wide">
+      <div class="dialog-heading">
+        <div>
+          <h2 id="detail-title">工单详情</h2>
+          <div id="detail-badges" class="badges"></div>
+        </div>
+        <button type="button" class="icon-button" data-close-dialog="detail-dialog" aria-label="关闭">×</button>
+      </div>
+      <p id="detail-message" class="notice" role="status"></p>
+      <div id="detail-actions" class="action-bar"></div>
+      <form id="transition-form" class="panel transition-panel" hidden>
+        <h3 id="transition-title">处理工单</h3>
+        <div id="transition-fields" class="stack"></div>
+        <div class="dialog-actions">
+          <button type="button" id="transition-cancel-button" class="secondary">取消</button>
+          <span class="spacer"></span>
+          <button type="submit" class="primary">确认操作</button>
+        </div>
+      </form>
+      <div id="detail-content" class="detail-grid"></div>
+      <div class="detail-toolbar">
+        <button id="edit-detail-button" type="button" class="secondary" hidden>编辑工单信息</button>
+        <button id="delete-detail-button" type="button" class="danger" hidden>移入回收站</button>
+      </div>
+      <section class="detail-section">
+        <h3>评论与内部备注</h3>
+        <div id="comment-list" class="thread-list"></div>
+        <form id="comment-form" class="inline-form">
+          <textarea id="comment-content" rows="2" maxlength="5000" placeholder="填写处理进展或回复…" required></textarea>
+          <label id="comment-internal-wrap" class="check" hidden><input id="comment-internal" type="checkbox" /> 内部备注</label>
+          <button type="submit" class="primary">发表</button>
+        </form>
+      </section>
+      <section class="detail-section">
+        <h3>附件</h3>
+        <div id="attachment-list" class="attachment-list"></div>
+        <form id="attachment-form" class="inline-form">
+          <input id="attachment-file" type="file" required accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.pdf,.txt" />
+          <select id="attachment-kind">
+            <option value="onsite">现场照片</option>
+            <option value="completion">完工照片</option>
+            <option value="invoice">票据</option>
+            <option value="other">其他</option>
+          </select>
+          <button type="submit" class="primary">上传附件</button>
+        </form>
+        <p class="muted">支持 JPG/PNG/WebP/HEIC、PDF、TXT，单个文件不超过 10 MB。</p>
+      </section>
+      <section class="detail-section">
+        <h3>事件时间线</h3>
+        <ol id="event-list" class="timeline"></ol>
+      </section>
+    </dialog>
+
+    <dialog id="recycle-dialog" class="dialog dialog-wide">
+      <div class="dialog-heading">
+        <h2>回收站</h2>
+        <button type="button" class="icon-button" data-close-dialog="recycle-dialog" aria-label="关闭">×</button>
+      </div>
+      <p id="recycle-message" class="notice" role="status"></p>
+      <div id="recycle-list" class="card-list"></div>
+    </dialog>
+
+    <dialog id="user-dialog" class="dialog">
+      <form id="user-edit-form" class="stack">
+        <div class="dialog-heading">
+          <h2>编辑用户</h2>
+          <button type="button" class="icon-button" data-close-dialog="user-dialog" aria-label="关闭">×</button>
+        </div>
+        <input id="edit-user-id" type="hidden" />
+        <label>姓名<input id="edit-user-name" maxlength="200" required /></label>
+        <label>
+          角色
+          <select id="edit-user-role">
+            <option value="requester">报修人</option>
+            <option value="department_manager">部门主管</option>
+            <option value="technician">技术员</option>
+            <option value="engineering_manager">工程主管</option>
+            <option value="admin">管理员</option>
+          </select>
+        </label>
+        <label>部门<select id="edit-user-department"><option value="">未指定</option></select></label>
+        <div class="form-row">
+          <label>电话<input id="edit-user-phone" maxlength="32" /></label>
+          <label>职位<input id="edit-user-job" maxlength="100" /></label>
+        </div>
+        <div class="filter-checks">
+          <label class="check"><input id="edit-user-duty" type="checkbox" /> 当前值班</label>
+          <label class="check"><input id="edit-user-active" type="checkbox" /> 账号有效</label>
+        </div>
+        <p id="user-edit-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="reset-password-button" type="button" class="secondary">重置密码</button>
+          <span class="spacer"></span>
+          <button type="button" class="secondary" data-close-dialog="user-dialog">取消</button>
+          <button type="submit" class="primary">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="change-password-dialog" class="dialog">
+      <form id="change-password-form" class="stack">
+        <div class="dialog-heading">
+          <h2 id="change-password-title">修改密码</h2>
+        </div>
+        <p id="change-password-hint" class="muted">密码至少 12 位，需同时包含字母和数字。</p>
+        <label>当前密码<input id="change-password-current" type="password" autocomplete="current-password" required /></label>
+        <label>新密码<input id="change-password-new" type="password" autocomplete="new-password" minlength="12" required /></label>
+        <label>确认新密码<input id="change-password-confirm" type="password" autocomplete="new-password" minlength="12" required /></label>
+        <p id="change-password-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="change-password-cancel" type="button" class="secondary">取消</button>
+          <button type="submit" class="primary">保存新密码</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>

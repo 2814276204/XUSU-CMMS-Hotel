@@ -1,0 +1,13 @@
+.git
+.github
+.env
+.env.*
+.venv
+__pycache__
+.pytest_cache
+*.py[cod]
+backups
+certs
+docs
+tests
+workorder.db
